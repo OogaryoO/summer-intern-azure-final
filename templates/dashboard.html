@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1"
+    >
+
+    <title>Azure 成本分析</title>
+
+    <link
+        rel="stylesheet"
+        href="{{ url_for('static', filename='css/dashboard.css') }}"
+    >
+</head>
+
+<body>
+    <header class="page-header">
+        <div>
+            <h1>Azure 成本分析</h1>
+            <p>查看 Azure 成本與服務使用趨勢</p>
+        </div>
+
+        <div class="header-actions">
+            <button
+                id="sync-cost"
+                type="button"
+            >
+                更新成本資料
+            </button>
+
+            <button
+                id="reload-dashboard"
+                type="button"
+                class="secondary-button"
+            >
+                重新載入圖表
+            </button>
+        </div>
+    </header>
+
+    <main>
+        <section
+            id="sync-result"
+            class="sync-result"
+            hidden
+        ></section>
+
+        <section
+            id="status"
+            class="status"
+        >
+            正在載入成本圖表...
+        </section>
+
+        <section
+            id="dashboard-container"
+            class="dashboard-container"
+            hidden
+        ></section>
+    </main>
+
+    <script>
+        window.portalConfig = {
+            metabaseUrl: {{ metabase_url | tojson }}
+        };
+    </script>
+
+    <script
+        src="{{ url_for('static', filename='js/dashboard.js') }}"
+        defer
+    ></script>
+</body>
+</html>
