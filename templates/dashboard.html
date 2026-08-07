@@ -2,33 +2,42 @@
 <html lang="zh-Hant">
 <head>
     <meta charset="UTF-8">
-
-    <meta
-        name="viewport"
-        content="width=device-width, initial-scale=1"
-    >
-
-    <title>Azure 成本分析</title>
-
-    <link
-        rel="stylesheet"
-        href="{{ url_for('static', filename='css/dashboard.css') }}"
-    >
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Azure Dashboard</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}">
+    <script src="{{ metabase_url }}/app/embed.js"></script>
 </head>
 
 <body>
     <header class="page-header">
         <div>
-            <h1>Azure 成本分析</h1>
-            <p>查看 Azure 成本與服務使用趨勢</p>
+            <h1 id="page-title">
+                Azure 成本分析
+            </h1>
+
+            <p id="page-description">
+                查看 Azure 成本與服務使用趨勢
+            </p>
         </div>
 
         <div class="header-actions">
+            <!-- 成本分析頁顯示 -->
             <button
                 id="sync-cost"
                 type="button"
+                class="primary-button"
             >
                 更新成本資料
+            </button>
+
+            <!-- Advisor 頁顯示，預設隱藏 -->
+            <button
+                id="sync-advisor"
+                type="button"
+                class="advisor-button"
+                hidden
+            >
+                更新 Advisor 資料
             </button>
 
             <button
@@ -41,34 +50,67 @@
         </div>
     </header>
 
-    <main>
-        <section
-            id="sync-result"
-            class="sync-result"
-            hidden
-        ></section>
-
-        <section
-            id="status"
-            class="status"
+    <main class="content-card">
+        <!-- 卡片式標籤 -->
+        <nav
+            class="dashboard-tabs"
+            role="tablist"
+            aria-label="Azure 分析頁面"
         >
-            正在載入成本圖表...
-        </section>
+            <button
+                class="tab-button active"
+                type="button"
+                role="tab"
+                aria-selected="true"
+                data-dashboard="cost"
+            >
+                Azure 成本分析
+            </button>
 
-        <section
-            id="dashboard-container"
-            class="dashboard-container"
-            hidden
-        ></section>
+            <button
+                class="tab-button"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                data-dashboard="advisor"
+            >
+                Azure Advisor
+            </button>
+        </nav>
+
+        <div class="dashboard-content">
+            <section
+                id="sync-result"
+                class="sync-result"
+                hidden
+            ></section>
+
+            <section
+                id="status"
+                class="status"
+            >
+                正在載入 Azure 成本分析...
+            </section>
+
+            <section
+                id="dashboard-container"
+                class="dashboard-container"
+                hidden
+            ></section>
+        </div>
     </main>
-
     <script>
-        window.portalConfig = {
-            metabaseUrl: {{ metabase_url | tojson }}
-        };
+        function defineMetabaseConfig(config) {
+            window.metabaseConfig = config;
+        }
+    
+        defineMetabaseConfig({
+            theme: { preset: "light" },
+            isGuest: true,
+            instanceUrl: {{ metabase_url | tojson }}
+        });
     </script>
-
-    <script
+     <script
         src="{{ url_for('static', filename='js/dashboard.js') }}"
         defer
     ></script>

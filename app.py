@@ -283,6 +283,102 @@ def upsert_cost_records(records):
     finally:
         connection.close()
 
+def upsert_advisor_records(records):
+
+    sql = """
+    MERGE dbo.azure_advisor AS target
+    USING (
+        SELECT
+            ? AS recommendation_id,
+            ? AS resource_id,
+            ? AS resource_name,
+            ? AS category,
+            ? AS impact,
+            ? AS problem,
+            ? AS solution,
+            ? AS monthly_savings,
+            ? AS currency,
+            ? AS last_updated,
+            ? AS row_key
+    ) AS source
+
+    ON target.row_key = source.row_key
+
+    WHEN MATCHED THEN
+        UPDATE SET
+            target.resource_id = source.resource_id,
+            target.resource_name = source.resource_name,
+            target.category = source.category,
+            target.impact = source.impact,
+            target.problem = source.problem,
+            target.solution = source.solution,
+            target.monthly_savings = source.monthly_savings,
+            target.currency = source.currency,
+            target.last_updated = source.last_updated,
+            target.updated_at_utc = SYSUTCDATETIME()
+
+    WHEN NOT MATCHED THEN
+        INSERT (
+            recommendation_id,
+            resource_id,
+            resource_name,
+            category,
+            impact,
+            problem,
+            solution,
+            monthly_savings,
+            currency,
+            last_updated,
+            row_key
+        )
+        VALUES (
+            source.recommendation_id,
+            source.resource_id,
+            source.resource_name,
+            source.category,
+            source.impact,
+            source.problem,
+            source.solution,
+            source.monthly_savings,
+            source.currency,
+            source.last_updated,
+            source.row_key
+        );
+    """
+
+    connection = get_sql_connection()
+
+    try:
+        cursor = connection.cursor()
+
+        for record in records:
+
+            cursor.execute(
+                sql,
+                record["recommendation_id"],
+                record["resource_id"],
+                record["resource_name"],
+                record["category"],
+                record["impact"],
+                record["problem"],
+                record["solution"],
+                record["monthly_savings"],
+                record["currency"],
+                record["last_updated"],
+                record["row_key"]
+            )
+
+        connection.commit()
+
+        return len(records)
+
+    except Exception:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
+
 def call_arm_api(method, url, body=None):
     token = get_access_token()
 
@@ -326,10 +422,18 @@ def call_arm_api(method, url, body=None):
         }
 
 def get_metabase_settings():
-    metabase_url = os.environ.get("METABASE_URL")
-    dashboard_id = os.environ.get(
+    metabase_url = os.environ.get(
+        "METABASE_URL"
+    )
+
+    cost_dashboard_id = os.environ.get(
         "METABASE_DASHBOARD_ID"
     )
+
+    advisor_dashboard_id = os.environ.get(
+        "METABASE_ADVISOR_DASHBOARD_ID"
+    )
+
     secret = os.environ.get(
         "METABASE_EMBEDDING_SECRET"
     )
@@ -339,27 +443,46 @@ def get_metabase_settings():
     if not metabase_url:
         missing.append("METABASE_URL")
 
-    if not dashboard_id:
-        missing.append("METABASE_DASHBOARD_ID")
+    if not cost_dashboard_id:
+        missing.append(
+            "METABASE_DASHBOARD_ID"
+        )
+
+    if not advisor_dashboard_id:
+        missing.append(
+            "METABASE_ADVISOR_DASHBOARD_ID"
+        )
 
     if not secret:
-        missing.append("METABASE_EMBEDDING_SECRET")
+        missing.append(
+            "METABASE_EMBEDDING_SECRET"
+        )
 
     if missing:
         raise RuntimeError(
-            "缺少環境變數：" + ", ".join(missing)
+            "缺少環境變數：" +
+            ", ".join(missing)
         )
 
     try:
-        dashboard_id = int(dashboard_id)
+        cost_dashboard_id = int(
+            cost_dashboard_id
+        )
+
+        advisor_dashboard_id = int(
+            advisor_dashboard_id
+        )
     except ValueError:
         raise RuntimeError(
-            "METABASE_DASHBOARD_ID 必須是數字"
+            "Metabase Dashboard ID 必須是數字"
         )
 
     return {
         "url": metabase_url.rstrip("/"),
-        "dashboard_id": dashboard_id,
+        "cost_dashboard_id":
+            cost_dashboard_id,
+        "advisor_dashboard_id":
+            advisor_dashboard_id,
         "secret": secret
     }
 
@@ -375,30 +498,21 @@ def require_logged_in_user():
 
     return user_id
 
-def create_metabase_token():
+def create_metabase_token(dashboard_id):
     settings = get_metabase_settings()
-
     now = int(time.time())
-
     payload = {
-        "resource": {
-            "dashboard": settings["dashboard_id"]
-        },
+        "resource": {"dashboard": dashboard_id},
         "params": {},
+        "_embedding_params": {},   # ← 新增這一行
         "iat": now,
         "exp": now + 600
     }
-
-    token = jwt.encode(
-        payload,
-        settings["secret"],
-        algorithm="HS256"
-    )
-
+    token = jwt.encode(payload, settings["secret"], algorithm="HS256")
     return {
         "token": token,
         "metabaseUrl": settings["url"],
-        "dashboardId": settings["dashboard_id"],
+        "dashboardId": dashboard_id,
         "expiresInSeconds": 600
     }
 
@@ -446,65 +560,6 @@ Resources
             "error": str(ex),
             "traceback": traceback.format_exc()
         }), 500
-@app.route("/api/advisor-summary")
-def advisor_summary():
-    try:
-        subscription_id = get_subscription_id()
-
-        url = (
-            f"{ARM_BASE_URL}/subscriptions/{subscription_id}"
-            "/providers/Microsoft.Advisor/recommendations"
-            "?api-version=2025-01-01"
-        )
-
-        result = call_arm_api("GET", url)
-
-        if not result["ok"]:
-            return jsonify({
-                "ok": False,
-                "source": "Azure Advisor",
-                "httpStatus": result["status"],
-                "response": result["body"]
-            }), result["status"]
-
-        data = result["body"]
-        recommendations = data.get("value", [])
-
-        summary = {}
-
-        for item in recommendations:
-            properties = item.get("properties", {})
-            category = properties.get("category", "Unknown")
-            impact = properties.get("impact", "Unknown")
-            key = f"{category} | {impact}"
-
-            if key not in summary:
-                summary[key] = {
-                    "category": category,
-                    "impact": impact,
-                    "count": 0
-                }
-
-            summary[key]["count"] += 1
-
-        return jsonify({
-            "ok": True,
-            "source": "Azure Advisor",
-            "subscriptionId": subscription_id,
-            "totalRecommendations": len(recommendations),
-            "summary": list(summary.values()),
-            "raw": data
-        })
-
-    except Exception as ex:
-        return jsonify({
-            "ok": False,
-            "source": "Flask application",
-            "errorType": type(ex).__name__,
-            "error": str(ex),
-            "traceback": traceback.format_exc()
-        }), 500
-    
 @app.route("/api/cost-summary")
 def cost_summary():
     try:
@@ -561,6 +616,7 @@ def cost_summary():
             "error": str(ex),
             "traceback": traceback.format_exc()
         }), 500
+    
 @app.route("/api/cost-daily")
 def cost_daily():
     try:
@@ -698,7 +754,11 @@ def metabase_token():
     try:
         require_logged_in_user()
 
-        token_data = create_metabase_token()
+        settings = get_metabase_settings()
+
+        token_data = create_metabase_token(
+            settings["cost_dashboard_id"]
+        )
 
         return jsonify({
             "ok": True,
@@ -716,4 +776,183 @@ def metabase_token():
             "ok": False,
             "errorType": type(ex).__name__,
             "error": str(ex)
+        }), 500
+
+@app.route(
+    "/api/metabase-token-advisor",
+    methods=["GET"]
+)
+def metabase_token_advisor():
+    try:
+        require_logged_in_user()
+
+        settings = get_metabase_settings()
+
+        token_data = create_metabase_token(
+            settings["advisor_dashboard_id"]
+        )
+
+        return jsonify({
+            "ok": True,
+            **token_data
+        })
+
+    except PermissionError as ex:
+        return jsonify({
+            "ok": False,
+            "error": str(ex)
+        }), 401
+
+    except Exception as ex:
+        return jsonify({
+            "ok": False,
+            "errorType": type(ex).__name__,
+            "error": str(ex)
+        }), 500
+        
+@app.route("/api/advisor/sync", methods=["POST"])
+def advisor_sync():
+    try:
+        subscription_id = get_subscription_id()
+
+        url = (
+            f"{ARM_BASE_URL}/subscriptions/{subscription_id}"
+            "/providers/Microsoft.Advisor/recommendations"
+            "?api-version=2025-01-01"
+        )
+
+        all_recommendations = []
+
+        while url:
+
+            result = call_arm_api(
+                "GET",
+                url
+            )
+
+            if not result["ok"]:
+                return jsonify({
+                    "ok": False,
+                    "source": "Azure Advisor",
+                    "httpStatus": result["status"],
+                    "response": result["body"]
+                }), result["status"]
+
+            body = result["body"]
+
+            all_recommendations.extend(
+                body.get("value", [])
+            )
+
+            url = body.get("nextLink")
+
+        records = []
+
+        for recommendation in all_recommendations:
+
+            properties = (
+                recommendation.get("properties") or {}
+            )
+
+            short_description = (
+                properties.get("shortDescription") or {}
+            )
+
+            resource_metadata = (
+                properties.get("resourceMetadata") or {}
+            )
+
+            extended_properties = (
+                properties.get("extendedProperties") or {}
+            )
+
+            resource_id = (
+                resource_metadata.get("resourceId")
+            )
+
+            monthly_savings = None
+
+            for field in [
+                "monthlySavingsAmount",
+                "savingsAmount",
+                "estimatedSavingsAmount",
+                "annualSavingsAmount"
+            ]:
+
+                value = extended_properties.get(field)
+
+                if value is None:
+                    continue
+
+                try:
+                    monthly_savings = float(value)
+
+                    if field == "annualSavingsAmount":
+                        monthly_savings = (
+                            monthly_savings / 12
+                        )
+
+                    break
+
+                except Exception:
+                    pass
+
+            recommendation_id = (
+                recommendation.get("name")
+            )
+
+            row_key = hashlib.sha256(
+                str(recommendation_id)
+                .encode("utf-8")
+            ).hexdigest()
+
+            records.append({
+                "recommendation_id": recommendation_id,
+                "resource_id": resource_id,
+                "resource_name": (
+                    properties.get("impactedValue")
+                ),
+                "category": (
+                    properties.get("category")
+                ),
+                "impact": (
+                    properties.get("impact")
+                ),
+                "problem": (
+                    short_description.get("problem")
+                ),
+                "solution": (
+                    short_description.get("solution")
+                ),
+                "monthly_savings": monthly_savings,
+                "currency": (
+                    extended_properties.get(
+                        "savingsCurrency"
+                    )
+                ),
+                "last_updated": (
+                    properties.get("lastUpdated")
+                ),
+                "row_key": row_key
+            })
+
+        written_count = (
+            upsert_advisor_records(records)
+        )
+
+        return jsonify({
+            "ok": True,
+            "source": "Azure Advisor",
+            "subscriptionId": subscription_id,
+            "receivedRows": len(records),
+            "writtenRows": written_count
+        })
+
+    except Exception as ex:
+        return jsonify({
+            "ok": False,
+            "source": "Flask application",
+            "errorType": type(ex).__name__,
+            "error": str(ex),
+            "traceback": traceback.format_exc()
         }), 500
