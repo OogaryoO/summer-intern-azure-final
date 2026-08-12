@@ -20,9 +20,9 @@ const dashboardSettings = {
     },
     advisor: {
         tokenUrl: "/api/metabase-token-advisor",
-        title: "Azure Advisor",
-        description: "查看 Azure Advisor 最佳化建議",
-        loadingMessage: "正在載入 Azure Advisor..."
+        title: "Azure 資源建議",
+        description: "查看 Azure Advisor 資源最佳化建議",
+        loadingMessage: "正在載入 Azure 資源建議..."
     }
 };
 

@@ -504,7 +504,6 @@ def create_metabase_token(dashboard_id):
     payload = {
         "resource": {"dashboard": dashboard_id},
         "params": {},
-        "_embedding_params": {},   # ← 新增這一行
         "iat": now,
         "exp": now + 600
     }
