@@ -26,14 +26,15 @@ def home():
     # return """
     # <h1>Azure Governance Dashboard</h1>
     # <ul>
-    #   <li>/api/me /api/me</a></li>
-    #   <li>/api/debug /api/debug</a></li>
-    #   <li>/.auth/refresh /.auth/refresh - 刷新 Token</a></li>
-    #   <li>/api/resource-summary /api/resource-summary</a></li>
-    #   <li>/api/advisor-summary /api/advisor-summary</a></li>
-    #   <li>/api/cost-summary /api/cost-summary</a></li>
-    #   <li>/api/cost-daily /api/cost-daily</a></li>
-    #   <li>/.auth/logout /.auth/logout - 登出</a></li>
+    #   <li>/api/me</a></li>
+    #   <li>/api/debug</a></li>
+    #   <li>/.auth/refresh - 刷新 Token</a></li>
+    #   <li>/api/resource-summary</a></li>
+    #   <li>/api/advisor-summary </a></li>
+    #   <li>/api/cost-summary</a></li>
+    #   <li>/api/cost-daily </a></li>
+    #   <li>/.auth/logout - 登出</a></li>
+    #   <li>/api/advisor-score - Azure Advisor Score</a></li>
     # </ul>
     # """
     try:
@@ -106,10 +107,7 @@ def get_sql_connection():
     database = os.environ.get("SQL_DATABASE")
     username = os.environ.get("SQL_USERNAME")
     password = os.environ.get("SQL_PASSWORD")
-    driver = os.environ.get(
-        "SQL_DRIVER",
-        "ODBC Driver 18 for SQL Server"
-    )
+    driver = os.environ.get("SQL_DRIVER","ODBC Driver 18 for SQL Server")
 
     missing = []
 
@@ -123,9 +121,7 @@ def get_sql_connection():
         missing.append("SQL_PASSWORD")
 
     if missing:
-        raise RuntimeError(
-            "缺少環境變數：" + ", ".join(missing)
-        )
+        raise RuntimeError("缺少環境變數：" + ", ".join(missing))
 
     connection_string = (
         f"DRIVER={{{driver}}};"
@@ -377,6 +373,166 @@ def upsert_advisor_records(records):
         raise
 
     finally:
+        connection.close()
+
+def insert_advisor_snapshot(records):
+    sql = """
+    IF NOT EXISTS
+    (
+        SELECT 1
+        FROM dbo.azure_advisor_snapshot
+        WHERE snapshot_date = CAST(GETUTCDATE() AS DATE)
+        AND recommendation_id = ?
+    )
+    BEGIN
+        INSERT INTO dbo.azure_advisor_snapshot
+        (
+            snapshot_date,
+            recommendation_id,
+            resource_id,
+            resource_name,
+            resource_group,
+            category,
+            impact,
+            monthly_savings,
+            currency
+        )
+        VALUES
+        (
+            CAST(GETUTCDATE() AS DATE),
+            ?, ?, ?, ?, ?, ?, ?, ?
+        )
+    END
+    """
+
+    connection = get_sql_connection()
+
+    try:
+        cursor = connection.cursor()
+
+        for record in records:
+
+            resource_id = record.get("resource_id")
+
+            resource_group = None
+
+            if resource_id:
+                parts = resource_id.split("/")
+
+            for i, part in enumerate(parts):
+                if part.lower() == "resourcegroups":
+                    if i + 1 < len(parts):
+                        resource_group = parts[i + 1]
+                    break
+
+            cursor.execute(
+                sql,
+
+                # IF NOT EXISTS
+                record["recommendation_id"],
+
+                # INSERT
+                record["recommendation_id"],
+                record["resource_id"],
+                record["resource_name"],
+                resource_group,
+                record["category"],
+                record["impact"],
+                record["monthly_savings"],
+                record["currency"]
+            )
+
+        connection.commit()
+
+    except Exception:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
+
+def insert_advisor_score_snapshot(scores):
+
+    sql = """
+    MERGE dbo.azure_advisor_score_snapshot AS target
+    USING
+    (
+        SELECT
+            CAST(GETUTCDATE() AS DATE) AS snapshot_date,
+            ? AS category,
+            ? AS score,
+            ? AS potential_score_increase,
+            ? AS impacted_resource_count,
+            ? AS consumption_units,
+            ? AS advisor_score_date
+    ) AS source
+
+    ON
+        target.snapshot_date = source.snapshot_date
+        AND target.category = source.category
+
+    WHEN MATCHED THEN
+        UPDATE SET
+            score = source.score,
+            potential_score_increase = source.potential_score_increase,
+            impacted_resource_count = source.impacted_resource_count,
+            consumption_units = source.consumption_units,
+            advisor_score_date = source.advisor_score_date
+
+    WHEN NOT MATCHED THEN
+
+        INSERT
+        (
+            snapshot_date,
+            category,
+            score,
+            potential_score_increase,
+            impacted_resource_count,
+            consumption_units,
+            advisor_score_date
+        )
+        VALUES
+        (
+            source.snapshot_date,
+            source.category,
+            source.score,
+            source.potential_score_increase,
+            source.impacted_resource_count,
+            source.consumption_units,
+            source.advisor_score_date
+        );
+    """
+
+    connection = get_sql_connection()
+
+    try:
+
+        cursor = connection.cursor()
+
+        for item in scores:
+
+            cursor.execute(
+                sql,
+
+                item.get("category"),
+                item.get("score"),
+                item.get("potentialScoreIncrease"),
+                item.get("impactedResourceCount"),
+                item.get("consumptionUnits"),
+                item.get("lastUpdated")
+            )
+
+        connection.commit()
+
+        return len(scores)
+
+    except Exception:
+
+        connection.rollback()
+        raise
+
+    finally:
+
         connection.close()
 
 def call_arm_api(method, url, body=None):
@@ -935,10 +1091,12 @@ def advisor_sync():
                 "row_key": row_key
             })
 
-        written_count = (
-            upsert_advisor_records(records)
-        )
+        written_count = upsert_advisor_records(records)
 
+        insert_advisor_snapshot(records)
+        advisor_scores = get_advisor_score()
+        insert_advisor_score_snapshot(advisor_scores)
+        
         return jsonify({
             "ok": True,
             "source": "Azure Advisor",
@@ -955,3 +1113,73 @@ def advisor_sync():
             "error": str(ex),
             "traceback": traceback.format_exc()
         }), 500
+    
+@app.route("/api/advisor-score")
+def advisor_score():
+
+    try:
+        scores = get_advisor_score()
+
+        return jsonify({
+            "ok": True,
+            "data": scores
+        })
+
+    except Exception as ex:
+
+        return jsonify({
+            "ok": False,
+            "source": "Flask application",
+            "errorType": type(ex).__name__,
+            "error": str(ex),
+            "traceback": traceback.format_exc()
+        }), 500
+def get_advisor_score():
+
+    subscription_id = get_subscription_id()
+
+    url = (
+        f"{ARM_BASE_URL}"
+        f"/subscriptions/{subscription_id}"
+        f"/providers/Microsoft.Advisor/advisorScore"
+        f"?api-version=2025-01-01"
+    )
+
+    result = call_arm_api(
+        "GET",
+        url
+    )
+
+    if not result["ok"]:
+
+        raise RuntimeError(
+            f"Advisor Score API Error: {result['status']}"
+        )
+
+    scores = []
+
+    for item in result["body"].get("value", []):
+
+        score_info = (
+            item.get("properties", {})
+                .get("lastRefreshedScore", {})
+        )
+
+        scores.append({
+            "category": item.get("name"),
+            "score": score_info.get("score"),
+            "potentialScoreIncrease": score_info.get(
+                "potentialScoreIncrease"
+            ),
+            "impactedResourceCount": score_info.get(
+                "impactedResourceCount"
+            ),
+            "consumptionUnits": score_info.get(
+                "consumptionUnits"
+            ),
+            "lastUpdated": score_info.get(
+                "date"
+            )
+        })
+
+    return scores
