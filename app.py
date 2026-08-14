@@ -11,7 +11,7 @@ from flask import (
     render_template
 )
 import hashlib
-import datetime
+from datetime import datetime, date
 import pyodbc
 import time
 import jwt
@@ -144,72 +144,249 @@ def parse_usage_date(value):
         "%Y%m%d"
     ).date()
 
-def azure_rows_to_records(body, subscription_id):
-    properties = body.get("properties", {})
-    columns = properties.get("columns", [])
-    rows = properties.get("rows", [])
+# def azure_rows_to_records(body, subscription_id):
+#     properties = body.get("properties", {})
+#     columns = properties.get("columns", [])
+#     rows = properties.get("rows", [])
 
+#     column_names = [
+#         column.get("name")
+#         for column in columns
+#     ]
+
+#     records = []
+
+#     for row in rows:
+#         item = dict(zip(column_names, row))
+
+#         usage_date = item.get("UsageDate")
+#         service_name = item.get("ServiceName")
+#         currency = item.get("Currency")
+
+#         cost = (
+#             item.get("Cost")
+#             or item.get("TotalCost")
+#             or item.get("PreTaxCost")
+#         )
+
+#         if usage_date is None:
+#             raise RuntimeError(
+#                 "Azure 回應缺少 UsageDate"
+#             )
+
+#         if service_name is None:
+#             raise RuntimeError(
+#                 "Azure 回應缺少 ServiceName"
+#             )
+
+#         if currency is None:
+#             raise RuntimeError(
+#                 "Azure 回應缺少 Currency"
+#             )
+
+#         if cost is None:
+#             raise RuntimeError(
+#                 "Azure 回應缺少成本欄位"
+#             )
+
+#         cost_date = parse_usage_date(usage_date)
+
+#         key_source = "|".join([
+#             str(cost_date),
+#             subscription_id,
+#             str(service_name),
+#             str(currency)
+#         ])
+
+#         row_key = hashlib.sha256(
+#             key_source.encode("utf-8")
+#         ).hexdigest()
+
+#         records.append({
+#             "cost_date": cost_date,
+#             "subscription_id": subscription_id,
+#             "service_name": str(service_name),
+#             "currency": str(currency),
+#             "actual_cost": float(cost),
+#             "row_key": row_key
+#         })
+
+#     return records
+
+def normalize_cost_date(value):
+    if value is None:
+        return None
+
+    if isinstance(value, datetime):
+        return value.date()
+
+    if isinstance(value, date):
+        return value
+
+    text = str(value).strip()
+
+    # Cost Management 常見格式：20260814
+    if len(text) == 8 and text.isdigit():
+        return datetime.strptime(
+            text,
+            "%Y%m%d"
+        ).date()
+
+    # ISO 日期或 ISO datetime。
+    if len(text) >= 10:
+        try:
+            return datetime.strptime(
+                text[:10],
+                "%Y-%m-%d"
+            ).date()
+        except ValueError:
+            pass
+
+    raise ValueError(
+        f"無法解析 UsageDate：{value}"
+    )
+
+
+def get_case_insensitive(item, *names):
+    normalized = {
+        str(key).lower(): value
+        for key, value in item.items()
+    }
+
+    for name in names:
+        key = name.lower()
+
+        if key in normalized:
+            return normalized[key]
+
+    return None
+
+
+def build_cost_row_key(record):
+    parts = [
+        record.get("cost_date"),
+        record.get("subscription_id"),
+        record.get("service_name"),
+        record.get("resource_group"),
+        record.get("resource_type"),
+        record.get("resource_id"),
+        record.get("resource_location"),
+        record.get("currency"),
+        record.get("data_granularity")
+    ]
+
+    raw = "|".join(
+        str(value or "").strip().lower()
+        for value in parts
+    )
+
+    return hashlib.sha256(
+        raw.encode("utf-8")
+    ).hexdigest()
+
+
+def azure_rows_to_records(
+    columns,
+    rows,
+    subscription_id,
+    data_granularity
+):
     column_names = [
         column.get("name")
         for column in columns
     ]
 
-    records = []
-
-    for row in rows:
-        item = dict(zip(column_names, row))
-
-        usage_date = item.get("UsageDate")
-        service_name = item.get("ServiceName")
-        currency = item.get("Currency")
-
-        cost = (
-            item.get("Cost")
-            or item.get("TotalCost")
-            or item.get("PreTaxCost")
+    if not column_names:
+        raise ValueError(
+            "Azure 回應沒有 properties.columns"
         )
 
-        if usage_date is None:
-            raise RuntimeError(
-                "Azure 回應缺少 UsageDate"
+    required_columns = {
+        "Cost",
+        "ServiceName"
+    }
+
+    missing_columns = required_columns.difference(
+        set(column_names)
+    )
+
+    if missing_columns:
+        raise ValueError(
+            "Azure 回應缺少必要欄位："
+            + ", ".join(sorted(missing_columns))
+        )
+
+    records = []
+
+    for row_number, row in enumerate(rows, start=1):
+        if len(row) != len(column_names):
+            raise ValueError(
+                f"第 {row_number} 列的欄位數與 columns 不一致"
             )
 
-        if service_name is None:
-            raise RuntimeError(
-                "Azure 回應缺少 ServiceName"
-            )
+        item = dict(zip(column_names, row))
 
-        if currency is None:
-            raise RuntimeError(
-                "Azure 回應缺少 Currency"
-            )
+        raw_date = get_case_insensitive(
+            item,
+            "UsageDate",
+            "Date"
+        )
 
-        if cost is None:
-            raise RuntimeError(
-                "Azure 回應缺少成本欄位"
-            )
+        # granularity=None 時回應可能沒有 UsageDate。
+        cost_date = (
+            normalize_cost_date(raw_date)
+            if raw_date is not None
+            else None
+        )
 
-        cost_date = parse_usage_date(usage_date)
+        raw_cost = get_case_insensitive(
+            item,
+            "Cost",
+            "PreTaxCost"
+        )
 
-        key_source = "|".join([
-            str(cost_date),
-            subscription_id,
-            str(service_name),
-            str(currency)
-        ])
+        actual_cost = (
+            float(raw_cost)
+            if raw_cost is not None
+            else 0.0
+        )
 
-        row_key = hashlib.sha256(
-            key_source.encode("utf-8")
-        ).hexdigest()
-
-        records.append({
+        record = {
             "cost_date": cost_date,
             "subscription_id": subscription_id,
-            "service_name": str(service_name),
-            "currency": str(currency),
-            "actual_cost": float(cost),
-            "row_key": row_key
-        })
+            "service_name": get_case_insensitive(
+                item,
+                "ServiceName"
+            ),
+            "resource_group": get_case_insensitive(
+                item,
+                "ResourceGroupName",
+                "ResourceGroup"
+            ),
+            "resource_id": get_case_insensitive(
+                item,
+                "ResourceId",
+                "InstanceId"
+            ),
+            "resource_type": get_case_insensitive(
+                item,
+                "ResourceType"
+            ),
+            "resource_location": get_case_insensitive(
+                item,
+                "ResourceLocation"
+            ),
+            "currency": get_case_insensitive(
+                item,
+                "Currency",
+                "BillingCurrency"
+            ),
+            "actual_cost": actual_cost,
+            "data_granularity": data_granularity
+        }
+
+        record["row_key"] = build_cost_row_key(record)
+        records.append(record)
 
     return records
 
@@ -577,6 +754,34 @@ def call_arm_api(method, url, body=None):
             "body": error_body
         }
 
+# def call_arm_api(method, url, body=None):
+#     token = get_arm_access_token()
+
+#     headers = {
+#         "Authorization": f"Bearer {token}",
+#         "Accept": "application/json",
+#         "Content-Type": "application/json"
+#     }
+
+#     response = requests.request(
+#         method=method,
+#         url=url,
+#         headers=headers,
+#         json=body if body is not None else None,
+#         timeout=120
+#     )
+
+#     try:
+#         response_body = response.json()
+#     except ValueError:
+#         response_body = response.text
+
+#     return {
+#         "ok": response.ok,
+#         "status": response.status_code,
+#         "body": response_body
+#     }
+
 def get_metabase_settings():
     metabase_url = os.environ.get(
         "METABASE_URL"
@@ -829,10 +1034,114 @@ def cost_daily():
             "traceback": traceback.format_exc()
         }), 500
 
+
+# def cost_sync():
+#     try:
+#         subscription_id = get_subscription_id()
+
+#         url = (
+#             f"{ARM_BASE_URL}/subscriptions/"
+#             f"{subscription_id}"
+#             "/providers/Microsoft.CostManagement/query"
+#             "?api-version=2025-03-01"
+#         )
+
+#         body = {
+#             "type": "ActualCost",
+#             "timeframe": "MonthToDate",
+#             "dataset": {
+#                 "granularity": "Daily",
+#                 "aggregation": {
+#                     "totalCost": {
+#                         "name": "Cost",
+#                         "function": "Sum"
+#                     }
+#                 },
+#                 "grouping": [
+#                     {
+#                         "type": "Dimension",
+#                         "name": "ServiceName"
+#                     }
+#                 ]
+#             }
+#         }
+
+#         result = call_arm_api(
+#             "POST",
+#             url,
+#             body
+#         )
+
+#         if not result["ok"]:
+#             return jsonify({
+#                 "ok": False,
+#                 "source": "Cost Management",
+#                 "httpStatus": result["status"],
+#                 "response": result["body"]
+#             }), result["status"]
+
+#         records = azure_rows_to_records(
+#             result["body"],
+#             subscription_id
+#         )
+
+#         written_count = upsert_cost_records(
+#             records
+#         )
+
+#         return jsonify({
+#             "ok": True,
+#             "source": "Cost Management",
+#             "subscriptionId": subscription_id,
+#             "receivedRows": len(records),
+#             "writtenRows": written_count
+#         })
+
+#     except Exception as ex:
+#         return jsonify({
+#             "ok": False,
+#             "source": "Flask application",
+#             "errorType": type(ex).__name__,
+#             "error": str(ex),
+#             "traceback": traceback.format_exc()
+#         }), 500
 @app.route("/api/cost/sync", methods=["POST"])
 def cost_sync():
     try:
         subscription_id = get_subscription_id()
+        payload = request.get_json(silent=True) or {}
+
+        date_from = parse_iso_date(
+            payload.get("from"),
+            "from"
+        )
+        date_to = parse_iso_date(
+            payload.get("to"),
+            "to"
+        )
+
+        if date_from > date_to:
+            return jsonify({
+                "ok": False,
+                "source": "Flask application",
+                "error": "from 不可晚於 to"
+            }), 400
+
+        granularity = normalize_granularity(
+            payload.get("granularity")
+        )
+
+        # 小專案先限制單次查詢範圍，避免誤操作。
+        date_range_days = (
+            date_to - date_from
+        ).days + 1
+
+        if date_range_days > 366:
+            return jsonify({
+                "ok": False,
+                "source": "Flask application",
+                "error": "單次同步日期範圍不可超過 366 天"
+            }), 400
 
         url = (
             f"{ARM_BASE_URL}/subscriptions/"
@@ -841,64 +1150,115 @@ def cost_sync():
             "?api-version=2025-03-01"
         )
 
-        body = {
-            "type": "ActualCost",
-            "timeframe": "MonthToDate",
-            "dataset": {
-                "granularity": "Daily",
-                "aggregation": {
-                    "totalCost": {
-                        "name": "Cost",
-                        "function": "Sum"
-                    }
-                },
-                "grouping": [
-                    {
-                        "type": "Dimension",
-                        "name": "ServiceName"
-                    }
-                ]
-            }
-        }
+        body = build_cost_query_body(
+            date_from=date_from,
+            date_to=date_to,
+            granularity=granularity
+        )
 
-        result = call_arm_api(
-            "POST",
+        query_result = fetch_all_cost_pages(
             url,
             body
         )
 
-        if not result["ok"]:
-            return jsonify({
-                "ok": False,
-                "source": "Cost Management",
-                "httpStatus": result["status"],
-                "response": result["body"]
-            }), result["status"]
+        column_names = [
+            column.get("name")
+            for column in query_result["columns"]
+        ]
 
-        records = azure_rows_to_records(
-            result["body"],
-            subscription_id
+        app.logger.info(
+            "Cost Management sync: "
+            "subscription=%s, from=%s, to=%s, "
+            "granularity=%s, pages=%s, rows=%s, "
+            "columns=%s",
+            subscription_id,
+            date_from.isoformat(),
+            date_to.isoformat(),
+            granularity,
+            query_result["pageCount"],
+            len(query_result["rows"]),
+            column_names
         )
 
-        written_count = upsert_cost_records(
-            records
+        records = azure_rows_to_records(
+            columns=query_result["columns"],
+            rows=query_result["rows"],
+            subscription_id=subscription_id,
+            data_granularity=granularity
+        )
+
+        validate_cost_records(
+            records=records,
+            date_from=date_from,
+            date_to=date_to,
+            granularity=granularity
+        )
+
+        database_result = replace_cost_records(
+            subscription_id=subscription_id,
+            date_from=date_from,
+            date_to=date_to,
+            records=records
+        )
+
+        resource_id_count = sum(
+            1
+            for record in records
+            if record.get("resource_id")
         )
 
         return jsonify({
             "ok": True,
             "source": "Cost Management",
             "subscriptionId": subscription_id,
+            "from": date_from.isoformat(),
+            "to": date_to.isoformat(),
+            "granularity": granularity,
+            "pageCount": query_result["pageCount"],
             "receivedRows": len(records),
-            "writtenRows": written_count
+            "writtenRows": database_result["writtenRows"],
+            "deletedRows": database_result["deletedRows"],
+            "resourceIdRows": resource_id_count,
+            "resourceIdCoveragePercent": round(
+                resource_id_count * 100.0 / len(records),
+                2
+            ),
+            "columns": column_names
         })
 
+    except ValueError as ex:
+        return jsonify({
+            "ok": False,
+            "source": "Flask application",
+            "errorType": type(ex).__name__,
+            "error": str(ex)
+        }), 400
+
+    except RuntimeError as ex:
+        return jsonify({
+            "ok": False,
+            "source": "Cost Management",
+            "errorType": type(ex).__name__,
+            "error": str(ex)
+        }), 502
+
     except Exception as ex:
+        app.logger.exception(
+            "Cost sync failed"
+        )
+
         return jsonify({
             "ok": False,
             "source": "Flask application",
             "errorType": type(ex).__name__,
             "error": str(ex),
-            "traceback": traceback.format_exc()
+            # 正式環境建議不要將完整 traceback
+            # 回傳給瀏覽器。
+            "traceback": (
+                traceback.format_exc()
+                if app.debug
+                else None
+            )
         }), 500
 
 @app.route(
@@ -1183,3 +1543,317 @@ def get_advisor_score():
         })
 
     return scores
+
+ALLOWED_GRANULARITIES = {
+    "Daily",
+    "Monthly",
+    "None"
+}
+
+
+def parse_iso_date(value, field_name):
+    if not value:
+        raise ValueError(f"{field_name} 為必要欄位")
+
+    try:
+        return datetime.strptime(
+            value,
+            "%Y-%m-%d"
+        ).date()
+    except ValueError:
+        raise ValueError(
+            f"{field_name} 格式必須為 YYYY-MM-DD"
+        )
+
+
+def normalize_granularity(value):
+    value = value or "Daily"
+
+    if value not in ALLOWED_GRANULARITIES:
+        raise ValueError(
+            "granularity 僅支援 Daily、Monthly、None"
+        )
+
+    return value
+
+def build_cost_query_body(
+    date_from,
+    date_to,
+    granularity="Daily"
+):
+    dataset = {
+        "aggregation": {
+            "totalCost": {
+                "name": "Cost",
+                "function": "Sum"
+            }
+        },
+        "grouping": [
+            {
+                "type": "Dimension",
+                "name": "ServiceName"
+            },
+            {
+                "type": "Dimension",
+                "name": "ResourceGroupName"
+            },
+            {
+                "type": "Dimension",
+                "name": "ResourceType"
+            },
+            {
+                "type": "Dimension",
+                "name": "ResourceId"
+            },
+            {
+                "type": "Dimension",
+                "name": "ResourceLocation"
+            }
+        ]
+    }
+
+    if granularity != "None":
+        dataset["granularity"] = granularity
+
+    return {
+        "type": "ActualCost",
+        "timeframe": "Custom",
+        "timePeriod": {
+            "from": (
+                f"{date_from.isoformat()}T00:00:00Z"
+            ),
+            "to": (
+                f"{date_to.isoformat()}T23:59:59Z"
+            )
+        },
+        "dataset": dataset
+    }
+
+def fetch_all_cost_pages(url, body):
+    all_rows = []
+    columns = None
+    page_count = 0
+    current_url = url
+
+    while current_url:
+        # Cost Management query endpoint 是 POST。
+        # nextLink 也帶回 query endpoint 與 skip token，
+        # 繼續使用相同 request body。
+        result = call_arm_api(
+            "POST",
+            current_url,
+            body
+        )
+
+        if not result["ok"]:
+            raise RuntimeError(
+                "Cost Management API 呼叫失敗："
+                f"HTTP {result['status']}，"
+                f"{result['body']}"
+            )
+
+        response_body = result.get("body") or {}
+        properties = response_body.get("properties") or {}
+
+        page_columns = properties.get("columns") or []
+        page_rows = properties.get("rows") or []
+
+        if columns is None:
+            columns = page_columns
+        else:
+            first_names = [
+                column.get("name")
+                for column in columns
+            ]
+            page_names = [
+                column.get("name")
+                for column in page_columns
+            ]
+
+            if page_names and page_names != first_names:
+                raise RuntimeError(
+                    "Cost Management 分頁欄位不一致"
+                )
+
+        all_rows.extend(page_rows)
+        page_count += 1
+
+        current_url = properties.get("nextLink")
+
+        # 防止異常 nextLink 造成無限迴圈。
+        if page_count > 1000:
+            raise RuntimeError(
+                "Cost Management 分頁超過安全上限"
+            )
+
+    return {
+        "columns": columns or [],
+        "rows": all_rows,
+        "pageCount": page_count
+    }
+
+def validate_cost_records(
+    records,
+    date_from,
+    date_to,
+    granularity
+):
+    if not records:
+        raise ValueError(
+            "Azure 沒有回傳任何成本資料，"
+            "為避免誤刪舊資料，本次不執行資料庫更新"
+        )
+
+    for index, record in enumerate(records, start=1):
+        if not record.get("service_name"):
+            raise ValueError(
+                f"第 {index} 筆資料缺少 service_name"
+            )
+
+        if record.get("actual_cost") is None:
+            raise ValueError(
+                f"第 {index} 筆資料缺少 actual_cost"
+            )
+
+        if granularity in ("Daily", "Monthly"):
+            cost_date = record.get("cost_date")
+
+            if cost_date is None:
+                raise ValueError(
+                    f"第 {index} 筆資料缺少 cost_date"
+                )
+
+            if not date_from <= cost_date <= date_to:
+                raise ValueError(
+                    f"第 {index} 筆日期超出同步範圍："
+                    f"{cost_date}"
+                )
+
+
+UPSERT_COST_SQL = """
+MERGE dbo.azure_cost WITH (HOLDLOCK) AS target
+USING (
+    SELECT
+        CAST(? AS date) AS cost_date,
+        CAST(? AS varchar(64)) AS subscription_id,
+        CAST(? AS nvarchar(255)) AS service_name,
+        CAST(? AS nvarchar(255)) AS resource_group,
+        CAST(? AS nvarchar(2048)) AS resource_id,
+        CAST(? AS nvarchar(512)) AS resource_type,
+        CAST(? AS nvarchar(255)) AS resource_location,
+        CAST(? AS varchar(20)) AS currency,
+        CAST(? AS decimal(19, 6)) AS actual_cost,
+        CAST(? AS varchar(20)) AS data_granularity,
+        CAST(? AS varchar(64)) AS row_key
+) AS source
+ON target.row_key = source.row_key
+
+WHEN MATCHED THEN
+    UPDATE SET
+        target.cost_date = source.cost_date,
+        target.subscription_id = source.subscription_id,
+        target.service_name = source.service_name,
+        target.resource_group = source.resource_group,
+        target.resource_id = source.resource_id,
+        target.resource_type = source.resource_type,
+        target.resource_location = source.resource_location,
+        target.currency = source.currency,
+        target.actual_cost = source.actual_cost,
+        target.data_granularity = source.data_granularity,
+        target.updated_at_utc = SYSUTCDATETIME()
+
+WHEN NOT MATCHED THEN
+    INSERT (
+        cost_date,
+        subscription_id,
+        service_name,
+        resource_group,
+        resource_id,
+        resource_type,
+        resource_location,
+        currency,
+        actual_cost,
+        data_granularity,
+        updated_at_utc,
+        row_key
+    )
+    VALUES (
+        source.cost_date,
+        source.subscription_id,
+        source.service_name,
+        source.resource_group,
+        source.resource_id,
+        source.resource_type,
+        source.resource_location,
+        source.currency,
+        source.actual_cost,
+        source.data_granularity,
+        SYSUTCDATETIME(),
+        source.row_key
+    );
+"""
+
+
+def replace_cost_records(
+    subscription_id,
+    date_from,
+    date_to,
+    records
+):
+    connection = get_sql_connection()
+    cursor = connection.cursor()
+
+    try:
+        connection.autocommit = False
+        cursor.fast_executemany = True
+
+        cursor.execute(
+            """
+            DELETE FROM dbo.azure_cost
+            WHERE subscription_id = ?
+              AND cost_date >= ?
+              AND cost_date <= ?
+            """,
+            subscription_id,
+            date_from,
+            date_to
+        )
+
+        deleted_count = cursor.rowcount
+
+        parameters = [
+            (
+                record["cost_date"],
+                record["subscription_id"],
+                record["service_name"],
+                record["resource_group"],
+                record["resource_id"],
+                record["resource_type"],
+                record["resource_location"],
+                record["currency"],
+                record["actual_cost"],
+                record["data_granularity"],
+                record["row_key"]
+            )
+            for record in records
+        ]
+
+        cursor.executemany(
+            UPSERT_COST_SQL,
+            parameters
+        )
+
+        connection.commit()
+
+        return {
+            "deletedRows": max(deleted_count, 0),
+            "writtenRows": len(records)
+        }
+
+    except Exception:
+        connection.rollback()
+        raise
+
+    finally:
+        cursor.close()
+        connection.close()
