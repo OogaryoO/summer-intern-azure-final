@@ -5,26 +5,161 @@
 body {
     margin: 0;
     padding: 24px;
-    background: #f3f4f6;
+    min-height: 100vh;
+
+    background: #eef2f7;
     color: #1f2937;
+
     font-family:
         Arial,
         "Microsoft JhengHei",
         sans-serif;
 }
 
+/* ========================================
+   頂部膠囊型導覽列
+   ======================================== */
+
+.dashboard-navbar {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+
+    width: 100%;
+    min-height: 76px;
+    margin-bottom: 24px;
+    padding: 12px 24px;
+
+    border: 1px solid rgba(226, 232, 240, 0.9);
+    border-radius: 28px;
+
+    background: rgba(255, 255, 255, 0.96);
+
+    box-shadow:
+        0 4px 12px rgba(15, 23, 42, 0.04),
+        0 12px 32px rgba(15, 23, 42, 0.06);
+}
+
+
+/* 左側 Azure 品牌 */
+
+.navbar-brand {
+    display: flex;
+    align-items: center;
+    justify-self: start;
+
+    gap: 10px;
+
+    color: #172554;
+    font-size: 17px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.azure-logo {
+    display: block;
+    width: 40px;
+    height: 40px;
+    object-fit: contain;
+}
+
+.fareastone-logo {
+    display: block;
+    width: 120px;
+    height: 50px;
+    object-fit: contain;
+}
+
+
+/* 中間頁面選單 */
+
+.navbar-menu {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 5px;
+    border-radius: 999px;
+    background: #f8fafc;
+}
+
+
+/* 成本分析與資源建議按鈕 */
+
+.tab-button {
+    min-width: 112px;
+    min-height: 42px;
+
+    padding: 10px 22px;
+
+    border: 0;
+    border-radius: 999px;
+
+    background: transparent;
+    color: #64748b;
+
+    font-size: 14px;
+    font-weight: 600;
+
+    cursor: pointer;
+
+    transition:
+        color 0.2s ease,
+        background-color 0.2s ease,
+        box-shadow 0.2s ease,
+        transform 0.2s ease;
+}
+
+.tab-button:hover {
+    background: #eaf2ff;
+    color: #2563eb;
+}
+
+
+/* 目前選取的頁面 */
+
+.tab-button.active {
+    background: linear-gradient(135deg, #3b82f6, #2563eb);
+    color: #ffffff;
+
+    box-shadow:
+        0 4px 10px rgba(37, 99, 235, 0.22);
+
+    transform: translateY(-1px);
+}
+
+.tab-button:focus-visible {
+    outline: 3px solid rgba(37, 99, 235, 0.24);
+    outline-offset: 2px;
+}
+
+
+/* 平衡左側品牌寬度，讓選單維持頁面正中央 */
+
+.navbar-spacer {
+    justify-self: end;
+    width: 84px;
+}
+
 /* 頁面標題區 */
+
 .page-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
+
     gap: 24px;
+
     margin-bottom: 20px;
+    padding: 0 8px;
 }
 
 .page-header h1 {
     margin: 0 0 6px;
+
+    color: #1e3a8a;
     font-size: 28px;
+    line-height: 1.2;
 }
 
 .page-header p {
@@ -59,27 +194,27 @@ button {
         color 0.2s ease;
 }
 
-/* 更新成本按鈕 */
-.primary-button {
+/* 更新成本與 Advisor 按鈕 */
+
+.primary-button,
+.advisor-button {
+    border-color: #2563eb;
     background: #2563eb;
     color: #ffffff;
+
+    box-shadow:
+        0 4px 10px rgba(37, 99, 235, 0.18);
 }
 
-.primary-button:hover {
+.primary-button:hover,
+.advisor-button:hover {
+    border-color: #1d4ed8;
     background: #1d4ed8;
 }
 
-/* 更新 Advisor 按鈕 */
-.advisor-button {
-    background: #198754;
-    color: #ffffff;
-}
-
-.advisor-button:hover {
-    background: #157347;
-}
 
 /* 重新載入按鈕 */
+
 .secondary-button {
     border-color: #cbd5e1;
     background: #ffffff;
@@ -87,8 +222,9 @@ button {
 }
 
 .secondary-button:hover {
-    border-color: #94a3b8;
-    background: #f8fafc;
+    border-color: #93c5fd;
+    background: #eff6ff;
+    color: #2563eb;
 }
 
 /* 按鈕執行期間 */
@@ -102,76 +238,21 @@ button {
 }
 
 /* Dashboard 外層白色卡片 */
+
 .content-card {
     width: 100%;
     overflow: hidden;
+
     border: 1px solid #e2e8f0;
-    border-radius: 10px;
+    border-radius: 24px;
+
     background: #ffffff;
+
     box-shadow:
-        0 1px 2px rgba(15, 23, 42, 0.04),
-        0 4px 12px rgba(15, 23, 42, 0.05);
+        0 1px 2px rgba(15, 23, 42, 0.03),
+        0 10px 30px rgba(15, 23, 42, 0.06);
 }
 
-/* 卡片式標籤列 */
-.dashboard-tabs {
-    display: flex;
-    align-items: flex-end;
-    gap: 4px;
-    padding: 18px 20px 0;
-    border-bottom: 1px solid #d1d5db;
-    background: #ffffff;
-}
-
-/* 未選取的標籤 */
-.tab-button {
-    position: relative;
-    bottom: -1px;
-    min-height: 42px;
-    padding: 10px 20px;
-    border: 1px solid #d1d5db;
-    border-radius: 7px 7px 0 0;
-    background: #f3f4f6;
-    color: #64748b;
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-    transition:
-        background-color 0.2s ease,
-        color 0.2s ease;
-}
-
-.tab-button:hover {
-    background: #f8fafc;
-    color: #2563eb;
-}
-
-/* 目前選取的標籤 */
-.tab-button.active {
-    z-index: 1;
-    border-bottom-color: #ffffff;
-    background: #ffffff;
-    color: #2563eb;
-    font-weight: 600;
-}
-
-/* 選取標籤上方的藍線 */
-.tab-button.active::before {
-    position: absolute;
-    top: -1px;
-    right: -1px;
-    left: -1px;
-    height: 3px;
-    border-radius: 7px 7px 0 0;
-    background: #2563eb;
-    content: "";
-}
-
-.tab-button:focus-visible {
-    z-index: 2;
-    outline: 3px solid rgba(37, 99, 235, 0.25);
-    outline-offset: 2px;
-}
 
 /* Dashboard 內容區 */
 .dashboard-content {
@@ -221,53 +302,10 @@ button {
 metabase-dashboard {
     display: block;
     width: 100%;
-    min-height: 800px;
+    height: 800px;
 }
 
 /* 確保 hidden 元素不顯示 */
 [hidden] {
     display: none !important;
-}
-
-/* 手機版 */
-@media (max-width: 800px) {
-    body {
-        padding: 12px;
-    }
-
-    .page-header {
-        align-items: stretch;
-        flex-direction: column;
-    }
-
-    .header-actions {
-        align-items: stretch;
-        flex-direction: column;
-    }
-
-    .primary-button,
-    .advisor-button,
-    .secondary-button {
-        width: 100%;
-    }
-
-    .dashboard-tabs {
-        overflow-x: auto;
-        padding-right: 12px;
-        padding-left: 12px;
-    }
-
-    .tab-button {
-        flex: 0 0 auto;
-        white-space: nowrap;
-    }
-
-    .dashboard-content {
-        padding: 12px;
-    }
-}
-metabase-dashboard iframe {
-    width: 100%;
-    min-height: 800px;
-    border: 0;
 }

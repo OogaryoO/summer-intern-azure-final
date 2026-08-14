@@ -9,11 +9,50 @@
 </head>
 
 <body>
+    <!-- 頂部導覽列 -->
+    <nav
+        class="dashboard-navbar"
+        role="tablist"
+        aria-label="Azure 分析頁面"
+    >
+        <!-- 左側品牌 -->
+    <div class="navbar-brand">
+        <img src="../static/images/azure-logo.jpg" alt="Microsoft Azure" class="azure-logo">
+        <span> X</span>
+        <img src="../static/images/遠傳logo.jpg" alt="fareastone" class="fareastone-logo">
+    </div>
+
+        <!-- 中間頁面切換 -->
+        <div class="navbar-menu">
+            <button
+                class="tab-button active"
+                type="button"
+                role="tab"
+                aria-selected="true"
+                data-dashboard="cost"
+            >
+                成本分析
+            </button>
+
+            <button
+                class="tab-button"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                data-dashboard="advisor"
+            >
+                資源建議
+            </button>
+        </div>
+
+        <!-- 讓中間選單維持置中 -->
+        <div class="navbar-spacer" aria-hidden="true"></div>
+    </nav>
+
+    <!-- 標題與操作按鈕 -->
     <header class="page-header">
         <div>
-            <h1 id="page-title">
-                Azure 成本分析
-            </h1>
+            <h1 id="page-title">Azure 成本分析</h1>
 
             <p id="page-description">
                 查看 Azure 成本與服務使用趨勢
@@ -21,7 +60,6 @@
         </div>
 
         <div class="header-actions">
-            <!-- 成本分析頁顯示 -->
             <button
                 id="sync-cost"
                 type="button"
@@ -30,7 +68,6 @@
                 更新成本資料
             </button>
 
-            <!-- Advisor 頁顯示，預設隱藏 -->
             <button
                 id="sync-advisor"
                 type="button"
@@ -50,34 +87,8 @@
         </div>
     </header>
 
+    <!-- Metabase 內容 -->
     <main class="content-card">
-        <!-- 卡片式標籤 -->
-        <nav
-            class="dashboard-tabs"
-            role="tablist"
-            aria-label="Azure 分析頁面"
-        >
-            <button
-                class="tab-button active"
-                type="button"
-                role="tab"
-                aria-selected="true"
-                data-dashboard="cost"
-            >
-                Azure 成本分析
-            </button>
-
-            <button
-                class="tab-button"
-                type="button"
-                role="tab"
-                aria-selected="false"
-                data-dashboard="advisor"
-            >
-                Azure Advisor
-            </button>
-        </nav>
-
         <div class="dashboard-content">
             <section
                 id="sync-result"
@@ -99,18 +110,19 @@
             ></section>
         </div>
     </main>
+
     <script>
         function defineMetabaseConfig(config) {
             window.metabaseConfig = config;
         }
-    
+
         defineMetabaseConfig({
             theme: { preset: "light" },
             isGuest: true,
             instanceUrl: {{ metabase_url | tojson }}
         });
     </script>
-     <script
+    <script
         src="{{ url_for('static', filename='js/dashboard.js') }}"
         defer
     ></script>
