@@ -352,6 +352,9 @@ def azure_rows_to_records(
             "InstanceId"
         )
 
+        if not resource_id:
+            continue
+
         raw_date = get_case_insensitive(
             item,
             "UsageDate",
