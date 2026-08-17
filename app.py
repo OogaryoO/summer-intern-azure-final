@@ -11,7 +11,8 @@ from flask import (
     render_template
 )
 import hashlib
-from datetime import datetime, date
+from datetime import datetime, date, timezone
+from calendar import monthrange
 import pyodbc
 import time
 import jwt
@@ -284,6 +285,26 @@ def build_cost_row_key(record):
         raw.encode("utf-8")
     ).hexdigest()
 
+def parse_resource_group(resource_id):
+    if not resource_id:
+        return None
+
+    parts = resource_id.split("/")
+    for index, part in enumerate(parts):
+        if part.lower() == "resourcegroups":
+            return parts[index + 1] if index + 1 < len(parts) else None
+    return None
+
+
+def parse_resource_type(resource_id):
+    if not resource_id:
+        return None
+
+    parts = resource_id.split("/")
+    for index, part in enumerate(parts):
+        if part.lower() == "providers" and index + 2 < len(parts):
+            return f"{parts[index + 1]}/{parts[index + 2]}"
+    return None
 
 def azure_rows_to_records(
     columns,
@@ -325,6 +346,11 @@ def azure_rows_to_records(
             )
 
         item = dict(zip(column_names, row))
+        resource_id = get_case_insensitive(
+            item,
+            "ResourceId",
+            "InstanceId"
+        )
 
         raw_date = get_case_insensitive(
             item,
@@ -358,20 +384,23 @@ def azure_rows_to_records(
                 item,
                 "ServiceName"
             ),
-            "resource_group": get_case_insensitive(
-                item,
-                "ResourceGroupName",
-                "ResourceGroup"
-            ),
-            "resource_id": get_case_insensitive(
-                item,
-                "ResourceId",
-                "InstanceId"
-            ),
-            "resource_type": get_case_insensitive(
-                item,
-                "ResourceType"
-            ),
+            "resource_id": resource_id,
+            "resource_group": parse_resource_group(resource_id),
+            "resource_type": parse_resource_type(resource_id),
+            # "resource_group": get_case_insensitive(
+            #     item,
+            #     "ResourceGroupName",
+            #     "ResourceGroup"
+            # ),
+            # "resource_id": get_case_insensitive(
+            #     item,
+            #     "ResourceId",
+            #     "InstanceId"
+            # ),
+            # "resource_type": get_case_insensitive(
+            #     item,
+            #     "ResourceType"
+            # ),
             "resource_location": get_case_insensitive(
                 item,
                 "ResourceLocation"
@@ -1110,15 +1139,21 @@ def cost_sync():
     try:
         subscription_id = get_subscription_id()
         payload = request.get_json(silent=True) or {}
+        month = payload.get("month") or datetime.now(timezone.utc).strftime("%Y-%m")
 
-        date_from = parse_iso_date(
-            payload.get("from"),
-            "from"
-        )
-        date_to = parse_iso_date(
-            payload.get("to"),
-            "to"
-        )
+        year, month_no = map(int, month.split("-"))
+        last_day = monthrange(year, month_no)[1]
+
+        # date_from = parse_iso_date(
+        #     payload.get("from"),
+        #     "from"
+        # )
+        # date_to = parse_iso_date(
+        #     payload.get("to"),
+        #     "to"
+        # )
+        date_from = date(year, month_no, 1)
+        date_to = date(year, month_no, last_day)
 
         if date_from > date_to:
             return jsonify({
@@ -1127,9 +1162,7 @@ def cost_sync():
                 "error": "from 不可晚於 to"
             }), 400
 
-        granularity = normalize_granularity(
-            payload.get("granularity")
-        )
+        granularity = "Daily"
 
         # 小專案先限制單次查詢範圍，避免誤操作。
         date_range_days = (
@@ -1186,6 +1219,11 @@ def cost_sync():
             subscription_id=subscription_id,
             data_granularity=granularity
         )
+
+        records = [
+            record for record in records
+            if record.get("resource_id")
+        ]
 
         validate_cost_records(
             records=records,
@@ -1581,52 +1619,77 @@ def build_cost_query_body(
     date_to,
     granularity="Daily"
 ):
-    dataset = {
-        "aggregation": {
-            "totalCost": {
-                "name": "Cost",
-                "function": "Sum"
-            }
-        },
-        "grouping": [
-            {
-                "type": "Dimension",
-                "name": "ServiceName"
-            },
-            {
-                "type": "Dimension",
-                "name": "ResourceGroupName"
-            },
-            {
-                "type": "Dimension",
-                "name": "ResourceType"
-            },
-            {
-                "type": "Dimension",
-                "name": "ResourceId"
-            },
-            {
-                "type": "Dimension",
-                "name": "ResourceLocation"
-            }
-        ]
-    }
+    # dataset = {
+    #     "aggregation": {
+    #         "totalCost": {
+    #             "name": "Cost",
+    #             "function": "Sum"
+    #         }
+    #     },
+    #     "grouping": [
+    #         {
+    #             "type": "Dimension",
+    #             "name": "ServiceName"
+    #         },
+    #         {
+    #             "type": "Dimension",
+    #             "name": "ResourceGroupName"
+    #         },
+    #         {
+    #             "type": "Dimension",
+    #             "name": "ResourceType"
+    #         },
+    #         {
+    #             "type": "Dimension",
+    #             "name": "ResourceId"
+    #         },
+    #         {
+    #             "type": "Dimension",
+    #             "name": "ResourceLocation"
+    #         }
+    #     ]
+    # }
 
-    if granularity != "None":
-        dataset["granularity"] = granularity
+    # if granularity != "None":
+    #     dataset["granularity"] = granularity
 
     return {
+        # "type": "ActualCost",
+        # "timeframe": "Custom",
+        # "timePeriod": {
+        #     "from": (
+        #         f"{date_from.isoformat()}T00:00:00Z"
+        #     ),
+        #     "to": (
+        #         f"{date_to.isoformat()}T23:59:59Z"
+        #     )
+        # },
+        # "dataset": dataset
         "type": "ActualCost",
         "timeframe": "Custom",
         "timePeriod": {
-            "from": (
-                f"{date_from.isoformat()}T00:00:00Z"
-            ),
-            "to": (
-                f"{date_to.isoformat()}T23:59:59Z"
-            )
+            "from": f"{date_from.isoformat()}T00:00:00Z",
+            "to": f"{date_to.isoformat()}T23:59:59Z"
         },
-        "dataset": dataset
+        "dataset": {
+            "granularity": "Daily",
+            "aggregation": {
+                "totalCost": {
+                    "name": "Cost",
+                    "function": "Sum"
+                }
+            },
+            "grouping": [
+                {
+                    "type": "Dimension",
+                    "name": "ServiceName"
+                },
+                {
+                    "type": "Dimension",
+                    "name": "ResourceId"
+                }
+            ]
+        }
     }
 
 def fetch_all_cost_pages(url, body):

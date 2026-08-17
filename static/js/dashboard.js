@@ -7,9 +7,10 @@ const reloadButton = document.getElementById("reload-dashboard");
 const pageTitle = document.getElementById("page-title");
 const pageDescription = document.getElementById("page-description");
 const tabButtons = document.querySelectorAll(".tab-button");
-const costDateFrom = document.getElementById("cost-date-from");
-const costDateTo = document.getElementById("cost-date-to");
-const costGranularity = document.getElementById("cost-granularity");
+const costMonth = document.getElementById("cost-month");
+// const costDateFrom = document.getElementById("cost-date-from");
+// const costDateTo = document.getElementById("cost-date-to");
+// const costGranularity = document.getElementById("cost-granularity");
 
 /*
  * 每個標籤對應的 Token API 與顯示文字。
@@ -62,17 +63,17 @@ function setControlsDisabled(disabled) {
     syncAdvisorButton.disabled = disabled;
     reloadButton.disabled = disabled;
 
-    if (costDateFrom) {
-        costDateFrom.disabled = disabled;
-    }
+    // if (costDateFrom) {
+    //     costDateFrom.disabled = disabled;
+    // }
 
-    if (costDateTo) {
-        costDateTo.disabled = disabled;
-    }
+    // if (costDateTo) {
+    //     costDateTo.disabled = disabled;
+    // }
 
-    if (costGranularity) {
-        costGranularity.disabled = disabled;
-    }
+    // if (costGranularity) {
+    //     costGranularity.disabled = disabled;
+    // }
 
     tabButtons.forEach(button => {
         button.disabled = disabled;
@@ -83,6 +84,7 @@ function setControlsDisabled(disabled) {
  * 更新標題、說明、同步按鈕和標籤狀態。
  */
 function updatePageForDashboard() {
+
     const settings = getCurrentSettings();
     pageTitle.textContent = settings.title;
     pageDescription.textContent = settings.description;
@@ -90,6 +92,9 @@ function updatePageForDashboard() {
     const isCostDashboard = currentDashboard === "cost";
     syncCostButton.hidden = !isCostDashboard;
     syncAdvisorButton.hidden = isCostDashboard;
+
+    const costSyncOptions = document.getElementById("cost-sync-options");
+    costSyncOptions.hidden = !isCostDashboard;
 
     tabButtons.forEach(button => {
         const isActive = button.dataset.dashboard === currentDashboard;
@@ -180,7 +185,7 @@ async function refreshAppServiceAuth() {
     });
 
     if (!response.ok) {
-        throw new error(
+        throw new Error(
             `登入權杖更新失敗，HTTP ${response.status}`
         );
     }
@@ -214,101 +219,43 @@ async function refreshAppServiceAuth() {
 //     }
 // }
 async function syncCostData() {
-    const dateFrom = costDateFrom?.value;
-    const dateTo = costDateTo?.value;
-    const granularity = costGranularity?.value || "Daily";
+    const month = costMonth?.value;
 
-    if (!dateFrom || !dateTo) {
-        showSyncResult(
-            "請選擇成本資料的開始日期與結束日期",
-            true
-        );
-        return;
-    }
-
-    if (dateFrom > dateTo) {
-        showSyncResult(
-            "開始日期不可晚於結束日期",
-            true
-        );
+    if (!month) {
+        showSyncResult("請選擇同步月份", true);
         return;
     }
 
     setControlsDisabled(true);
-    showSyncResult("正在更新登入權杖...");
+    showSyncResult("正在更新 Azure 成本資料...");
 
     try {
         await refreshAppServiceAuth();
 
-        showSyncResult("正在更新 Azure 成本資料...");
-
         const response = await fetch("/api/cost/sync", {
             method: "POST",
             credentials: "same-origin",
-            cache: "no-store",
             headers: {
                 Accept: "application/json",
                 "Content-Type": "application/json"
             },
-            body: JSON.stringify({
-                from: dateFrom,
-                to: dateTo,
-                granularity: granularity
-            })
+            body: JSON.stringify({ month })
         });
 
-        let result;
-
-        try {
-            result = await response.json();
-        } catch (jsonError) {
-            throw new Error(
-                `成本同步 API 回傳的內容不是有效 JSON，HTTP ${response.status}`
-            );
-        }
+        const result = await response.json();
 
         if (!response.ok || !result.ok) {
-            const apiError =
-                result.error ||
-                result.response?.error?.message ||
-                result.response?.message ||
-                "更新成本資料失敗";
-
-            throw new Error(apiError);
+            throw new Error(result.error || "更新成本資料失敗");
         }
 
-        const receivedRows = result.receivedRows ?? 0;
-        const writtenRows = result.writtenRows ?? 0;
-        const deletedRows = result.deletedRows ?? 0;
-        const pageCount = result.pageCount ?? 1;
-        const resourceIdCoverage =
-            result.resourceIdCoveragePercent;
-
-        let message =
-            `成本資料更新完成，` +
-            `收到 ${receivedRows} 筆，` +
-            `寫入 ${writtenRows} 筆，` +
-            `取代舊資料 ${deletedRows} 筆，` +
-            `共 ${pageCount} 頁`;
-
-        if (
-            resourceIdCoverage !== undefined &&
-            resourceIdCoverage !== null
-        ) {
-            message +=
-                `，ResourceId 覆蓋率 ${resourceIdCoverage}%`;
-        }
-
-        showSyncResult(message);
+        showSyncResult(
+            `成本資料更新完成，刪除 ${result.deletedRows} 筆，寫入 ${result.writtenRows} 筆`
+        );
 
         await loadDashboard();
     } catch (error) {
         console.error(error);
-
-        showSyncResult(
-            error.message || "更新成本資料失敗",
-            true
-        );
+        showSyncResult(error.message || "更新成本資料失敗", true);
     } finally {
         setControlsDisabled(false);
     }
